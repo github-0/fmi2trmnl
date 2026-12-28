@@ -1,0 +1,14 @@
+# This repo is public (needed for GitHub Pages), so it's an allowlist:
+# everything is ignored except what the site and its build workflow need.
+# To publish a new top-level file or folder, add a "!/name" line below.
+/*
+!/.gitignore
+!/.github/
+!/generate_weather_page.py
+!/docs/
+!/fonts/
+
+# Never publish these, even inside allowed folders.
+__pycache__/
+*.pyc
+.DS_Store

@@ -17,6 +17,7 @@ Env vars:
                   (default: docs)
 """
 
+import base64
 import os
 import urllib.parse
 import urllib.request
@@ -78,6 +79,11 @@ class DeviceProfile:
     now_details_line_height: float
     table_font: int
     cell_padding: str
+    extra_css: str = ""  # appended last, overrides the shared CSS for this device
+    temp_header: str = "Lämpötila"  # table header of the temperature column
+    # (file under fonts/, CSS weight) pairs embedded in the page as 'DejaVu Sans', for
+    # renderers that don't have the font installed (LaraPaper's container doesn't).
+    embedded_fonts: tuple[tuple[str, int], ...] = ()
 
 
 DEVICES = [
@@ -100,12 +106,36 @@ DEVICES = [
         width=800, height=600,
         # 120px taller than the TRMNL panel -- sized up proportionally to
         # use the extra vertical room rather than just leaving it blank.
-        page_padding="32px 34px",
+        # The Inkplate's pixels are ~25% smaller than the TRMNL's, so text is
+        # sized up and side margins narrowed to make room for it. Checked
+        # (tested on the device 2026-12-28) to fit the longest weather texts.
+        page_padding="32px 20px",
         place_font=40, updated_font=22,
-        header_pad_bottom=12, header_margin_bottom=24,
-        now_gap=44, now_margin_bottom=36,
-        temp_font=120, now_details_font=28, now_details_line_height=1.55,
-        table_font=24, cell_padding="9px 8px",
+        header_pad_bottom=12, header_margin_bottom=18,
+        now_gap=44, now_margin_bottom=34,
+        temp_font=120, now_details_font=31, now_details_line_height=1.55,
+        table_font=26, cell_padding="12px 10px",
+        # Its ink is also fainter. Best on the device (2026-12-28): LaraPaper
+        # image format "PNG 8-bit Grayscale 256c", so letter edges keep their
+        # anti-aliasing as grey levels, with regular weight (thickening it made
+        # all text look bold and lost the bold/regular structure). Dotted 1px
+        # row lines (2px on, 2px off; drawn per row so the dots don't restart
+        # in every cell), and table cells on one line so rows can't wrap off
+        # the bottom. The greyscale edges made text look grey on this panel:
+        # invert/brightness/invert multiplies every pixel's ink amount (white
+        # stays white, greys darken), x1.5 for the page and x2 in total for
+        # the big temperature (x1.33 on top of the page's x1.5); x2 everywhere
+        # started to look bold. The .temp filter needs an opaque background:
+        # on a transparent one its edges are alpha, which the filter can't darken.
+        extra_css="html { filter: invert(1) brightness(1.5) invert(1); } "
+                  ".temp { background: #fff; filter: invert(1) brightness(1.333) invert(1); } "
+                  "td { white-space: nowrap; border-bottom: none; } "
+                  "tbody tr { background-image: repeating-linear-gradient(to right, #000 0 2px, transparent 2px 4px); "
+                  "background-size: 100% 1px; background-position: bottom; background-repeat: no-repeat; }",
+        temp_header="°C",
+        # DejaVu Sans read better on the device than Noto Sans (LaraPaper's
+        # fallback) and Atkinson Hyperlegible. Subset to Latin-1 (~21 KB each).
+        embedded_fonts=(("DejaVuSans-subset.woff2", 400), ("DejaVuSans-Bold-subset.woff2", 700)),
     ),
 ]
 
@@ -195,13 +225,21 @@ def render_html(place: str, forecast: list[dict], device: DeviceProfile) -> str:
 
     updated_local = datetime.now(HELSINKI_TZ).strftime("%H:%M")
 
+    fonts_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+    font_faces = ""
+    for filename, weight in device.embedded_fonts:
+        with open(os.path.join(fonts_dir, filename), "rb") as f:
+            data = base64.b64encode(f.read()).decode("ascii")
+        font_faces += (f"  @font-face {{ font-family: 'DejaVu Sans'; font-weight: {weight}; "
+                       f"src: url(data:font/woff2;base64,{data}) format('woff2'); }}\n")
+
     return f"""<!DOCTYPE html>
 <html lang="fi">
 <head>
 <meta charset="utf-8">
 <title>{place} sää ({device.label})</title>
 <style>
-  html, body {{
+{font_faces}  html, body {{
     margin: 0; padding: 0;
     width: {device.width}px; height: {device.height}px;
     background: #ffffff; color: #000000;
@@ -227,6 +265,7 @@ def render_html(place: str, forecast: list[dict], device: DeviceProfile) -> str:
   table {{ width: 100%; border-collapse: collapse; font-size: {device.table_font}px; }}
   th {{ text-align: left; border-bottom: 2px solid #000; padding: {device.cell_padding}; }}
   td {{ padding: {device.cell_padding}; border-bottom: 1px solid #666; }}
+  {device.extra_css}
 </style>
 </head>
 <body>
@@ -247,7 +286,7 @@ def render_html(place: str, forecast: list[dict], device: DeviceProfile) -> str:
 
     <table>
       <thead>
-        <tr><th>Aika</th><th>Lämpötila</th><th>Sää</th><th>Tuuli</th><th>Sade</th></tr>
+        <tr><th>Aika</th><th>{device.temp_header}</th><th>Sää</th><th>Tuuli</th><th>Sade</th></tr>
       </thead>
       <tbody>{rows}
       </tbody>
